@@ -4,6 +4,7 @@ from html import escape
 from aiogram import Router, types
 
 from constants import MENU_EXPENSES_CALLBACK, MENU_EXPENSES_TEXT
+from handlers.menu import reopen_menu_after_callback, send_main_menu
 from keyboards.expenses import (
     build_cancel_keyboard,
     build_expense_categories_keyboard,
@@ -165,7 +166,7 @@ async def _finalize_expense(
 ) -> None:
     session = get_active_session(user_id)
     if session is None or session.state not in {"enter_amount", "await_confirm"}:
-        await dialog_hint(message_target, "Шаг устарел, начните заново.")
+        await send_main_menu(message_target, "Шаг устарел. Выберите действие из меню.", reopen=True)
         return
 
     try:
@@ -260,13 +261,13 @@ async def _update_saved_expense(
 ) -> None:
     session = get_active_session(user_id)
     if session is None or session.state not in {"edit_saved_expense", "choose_saved_source"} or not session.saved_action_id:
-        await dialog_hint(message_target, "Шаг устарел, начните заново.")
+        await send_main_menu(message_target, "Шаг устарел. Выберите действие из меню.", reopen=True)
         return
 
     action = get_saved_expense_action(user_id)
     if action is None or action.action_id != session.saved_action_id:
         pop_session(user_id)
-        await dialog_step(message_target, "Кнопки устарели. Начните заново.")
+        await send_main_menu(message_target, "Кнопки устарели. Выберите действие из меню.", reopen=True)
         return
 
     source_kwargs = {"money_source": money_source} if TRACK_MONEY_SOURCE and money_source is not None else {}
@@ -280,7 +281,7 @@ async def _update_saved_expense(
         if _source_session_current(user_id, session):
             pop_session(user_id)
             finalize_saved_expense_action(user_id)
-        await dialog_step(message_target, "Трата уже изменилась. Начните заново.")
+        await send_main_menu(message_target, "Трата уже изменилась. Выберите действие из меню.", reopen=True)
         return
     except Exception:
         logging.exception("Ошибка изменения траты в Google Sheets")
@@ -338,7 +339,7 @@ async def expense_text_step(message: types.Message) -> None:
     user_id = message.from_user.id if message.from_user else 0
     session = get_active_session(user_id)
     if session is None:
-        await dialog_step(message, "Шаг устарел, начните заново.")
+        await send_main_menu(message, "Шаг устарел. Выберите действие из меню.", reopen=True)
         return
 
     if message.text.strip().lower() in {"отмена", "/cancel"}:
@@ -404,7 +405,7 @@ async def expense_cancel_handler(callback: types.CallbackQuery) -> None:
         return
     session_id = parts[2]
     if is_stale_session(user_id, session_id):
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     await _cancel_expense_flow(user_id)
@@ -419,12 +420,12 @@ async def expense_category_handler(callback: types.CallbackQuery) -> None:
     user_id = callback.from_user.id
     _, _, session_id, idx_raw = callback.data.split(":", 3)
     if is_stale_session(user_id, session_id):
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     session = get_active_session(user_id)
     if session is None or session.state != "choose_category":
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     if not idx_raw.isdigit():
@@ -434,29 +435,31 @@ async def expense_category_handler(callback: types.CallbackQuery) -> None:
     try:
         _, categories = await run_blocking(get_budget_limits)
         idx = int(idx_raw)
-        if session.category_options and session.category_options != tuple(categories):
-            await callback.answer("Список категорий изменился. Начните заново.", show_alert=True)
-            return
-        if idx < 0 or idx >= len(categories):
-            await callback.answer("Шаг устарел, начните заново", show_alert=True)
-            return
-
-        category_name = categories[idx]
-        subcategories = await run_blocking(get_subcategories_for_category, category_name)
+        options_changed = bool(session.category_options and session.category_options != tuple(categories))
+        if not options_changed and idx < len(categories):
+            category_name = categories[idx]
+            subcategories = await run_blocking(get_subcategories_for_category, category_name)
     except Exception:
         logging.exception("Ошибка чтения категорий/подкатегорий")
         await callback.answer("Ошибка чтения данных", show_alert=True)
         return
 
+    if options_changed:
+        await reopen_menu_after_callback(callback, "Список категорий изменился. Начните заново.")
+        return
+    if idx >= len(categories):
+        await reopen_menu_after_callback(callback)
+        return
+
     # A Sheets read yields control. Never continue a replaced/cancelled flow
     # using the old session object, even when called outside the dispatcher.
     if get_active_session(user_id) is not session or session.state != "choose_category":
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     if not subcategories:
-        await callback.answer("У категории нет подкатегорий. Начните заново.", show_alert=True)
         await _cancel_expense_flow(user_id)
+        await reopen_menu_after_callback(callback, "У категории нет подкатегорий. Начните заново.")
         return
 
     session.category = category_name
@@ -485,12 +488,12 @@ async def expense_subcategory_handler(callback: types.CallbackQuery) -> None:
     user_id = callback.from_user.id
     _, _, session_id, idx_raw = callback.data.split(":", 3)
     if is_stale_session(user_id, session_id):
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     session = get_active_session(user_id)
     if session is None or session.state != "choose_subcategory" or not session.category:
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     if not idx_raw.isdigit():
@@ -500,19 +503,16 @@ async def expense_subcategory_handler(callback: types.CallbackQuery) -> None:
     try:
         subcategories = await run_blocking(get_subcategories_for_category, session.category)
         idx = int(idx_raw)
-        if session.subcategory_options and session.subcategory_options != tuple(subcategories):
-            await callback.answer("Список подкатегорий изменился. Начните заново.", show_alert=True)
-            return
-        if idx < 0 or idx >= len(subcategories):
-            await callback.answer("Шаг устарел, начните заново", show_alert=True)
-            return
     except Exception:
         logging.exception("Ошибка чтения подкатегорий")
         await callback.answer("Ошибка чтения данных", show_alert=True)
         return
 
-    if get_active_session(user_id) is not session or session.state != "choose_subcategory":
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+    if session.subcategory_options and session.subcategory_options != tuple(subcategories):
+        await reopen_menu_after_callback(callback, "Список подкатегорий изменился. Начните заново.")
+        return
+    if idx >= len(subcategories) or get_active_session(user_id) is not session or session.state != "choose_subcategory":
+        await reopen_menu_after_callback(callback)
         return
 
     session.subcategory = subcategories[idx]
@@ -549,7 +549,7 @@ async def expense_source_handler(callback: types.CallbackQuery) -> None:
             or session.state not in {"choose_source", "choose_saved_source"}
             or not _source_session_current(user_id, session) or callback.message is None
             or isinstance(callback.message, types.InaccessibleMessage)):
-        await callback.answer("Шаг устарел или кнопка некорректна", show_alert=True)
+        await reopen_menu_after_callback(callback, "Шаг устарел или кнопка некорректна")
         return
     index = int(parts[3])
     if index >= len(session.source_options):
@@ -563,7 +563,7 @@ async def expense_source_handler(callback: types.CallbackQuery) -> None:
     except Exception:
         sources = []
     if not _source_session_current(user_id, session) or session.state != "checking_source":
-        await callback.answer("Шаг устарел", show_alert=True)
+        await reopen_menu_after_callback(callback, "Шаг устарел")
         return
     session.state = previous_state
     if source not in sources:
@@ -598,12 +598,12 @@ async def expense_confirm_handler(callback: types.CallbackQuery) -> None:
     user_id = callback.from_user.id
     session_id = callback.data.split(":")[2]
     if is_stale_session(user_id, session_id):
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     session = get_active_session(user_id)
     if session is None or session.state != "await_confirm":
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     await callback.answer()
@@ -628,12 +628,12 @@ async def saved_expense_action_handler(callback: types.CallbackQuery) -> None:
         return
     _, _, action_name, action_id = parts
     if is_stale_saved_expense_action(user_id, action_id):
-        await callback.answer("Кнопки устарели. Начните заново.", show_alert=True)
+        await reopen_menu_after_callback(callback, "Кнопки устарели. Начните заново.")
         return
 
     action = get_saved_expense_action(user_id)
     if action is None or callback.message is None:
-        await callback.answer("Кнопки устарели. Начните заново.", show_alert=True)
+        await reopen_menu_after_callback(callback, "Кнопки устарели. Начните заново.")
         return
 
     touch_saved_expense_action(action)
@@ -678,7 +678,7 @@ async def saved_expense_action_handler(callback: types.CallbackQuery) -> None:
             logging.warning("Попытка удалить устаревшую трату user_id=%s", user_id)
             finalize_saved_expense_action(user_id)
             await close_dialog()
-            await callback.answer("Трата уже изменилась. Начните заново.", show_alert=True)
+            await reopen_menu_after_callback(callback, "Трата уже изменилась. Начните заново.")
             return
         except Exception:
             logging.exception("Ошибка удаления траты из Google Sheets")

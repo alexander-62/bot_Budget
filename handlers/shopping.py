@@ -4,6 +4,7 @@ from html import escape
 from aiogram import Router, types
 
 from constants import MENU_SHOPPING_CALLBACK, MENU_SHOPPING_TEXT
+from handlers.menu import reopen_menu_after_callback
 from keyboards.shopping import (
     build_shopping_actions_keyboard,
     build_shopping_cancel_keyboard,
@@ -192,7 +193,7 @@ async def shopping_cancel_handler(callback: types.CallbackQuery) -> None:
     user_id = callback.from_user.id
     session_id = callback.data.split(":")[2]
     if is_stale_session(user_id, session_id):
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
     await _cancel_shopping_flow(user_id)
     await callback.answer()
@@ -209,12 +210,12 @@ async def shopping_action_handler(callback: types.CallbackQuery) -> None:
     user_id = callback.from_user.id
     _, _, session_id, action = callback.data.split(":", 3)
     if is_stale_session(user_id, session_id):
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     session = get_active_session(user_id)
     if session is None or session.state != "menu":
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     if action == "add":
@@ -279,12 +280,12 @@ async def shopping_clear_yes_handler(callback: types.CallbackQuery) -> None:
     user_id = callback.from_user.id
     session_id = callback.data.split(":")[2]
     if is_stale_session(user_id, session_id):
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     session = get_active_session(user_id)
     if session is None or session.state != "await_clear_confirm":
-        await callback.answer("Шаг устарел, начните заново", show_alert=True)
+        await reopen_menu_after_callback(callback)
         return
 
     try:

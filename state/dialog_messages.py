@@ -108,9 +108,12 @@ class DialogMessagesMiddleware(BaseMiddleware):
             _current_dialog.reset(token)
 
 
-async def dialog_step(target, text, *, reply_markup=None):
+async def dialog_step(target, text, *, reply_markup=None, preserve_inline_step=False):
     dialog = _current_dialog.get()
-    if dialog is None:
+    current = dialog.current if dialog else None
+    if dialog is None or (
+        preserve_inline_step and current and isinstance(current.markup, types.InlineKeyboardMarkup)
+    ):
         return await target.answer(text, reply_markup=reply_markup)
     await dialog.show(target, text, reply_markup)
 

@@ -12,7 +12,7 @@ from constants import (
 )
 
 
-def build_main_menu() -> ReplyKeyboardMarkup:
+def build_main_menu(*, is_persistent: bool | None = None) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
             [
@@ -32,6 +32,7 @@ def build_main_menu() -> ReplyKeyboardMarkup:
                 ),
             ],
         ],
+        is_persistent=is_persistent,
         resize_keyboard=True,
         one_time_keyboard=False,
     )

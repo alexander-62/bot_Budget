@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
 import app
 from handlers import expenses
+from keyboards.main import build_main_menu
 from services.expenses import SavedExpense
 from state.expense_session import create_session, get_active_session, pop_session
 from state.saved_expense_actions import finalize_saved_expense_action
@@ -140,7 +141,10 @@ class ExpenseConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(CallbackQuery, "answer", new_callable=AsyncMock) as alert,
                 ):
                     await expenses.expense_subcategory_handler(callback)
-                    answer.assert_not_awaited()
+                    answer.assert_awaited_once_with(
+                        "Выберите действие из меню.",
+                        reply_markup=build_main_menu(is_persistent=True),
+                    )
                     alert.assert_awaited_once_with("Шаг устарел, начните заново", show_alert=True)
                     self.assertIs(get_active_session(101), replacement)
                     self.assertEqual(active.state, "choose_subcategory")
