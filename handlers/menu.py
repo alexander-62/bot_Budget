@@ -328,11 +328,33 @@ def _run_git_pull() -> tuple[bool, str, str]:
     )
 
 
+async def send_main_menu(
+    message: types.Message | types.InaccessibleMessage,
+    text: str,
+    *,
+    reopen: bool = False,
+) -> None:
+    await dialog_step(
+        message, text,
+        reply_markup=build_main_menu(is_persistent=True if reopen else None),
+        preserve_inline_step=reopen,
+    )
+
+
+async def reopen_menu_after_callback(
+    callback: types.CallbackQuery,
+    alert: str = "Шаг устарел, начните заново",
+) -> None:
+    await callback.answer(alert, show_alert=True)
+    if callback.message is not None:
+        await send_main_menu(callback.message, "Выберите действие из меню.", reopen=True)
+
+
 @router.message(CommandStart())
 async def cmd_start(message: types.Message) -> None:
     if not await check_access_message(message):
         return
-    await dialog_step(message, "Привет! Выберите действие из меню.", reply_markup=build_main_menu())
+    await send_main_menu(message, "Привет! Выберите действие из меню.")
 
 
 @router.message(
@@ -495,4 +517,4 @@ async def close_menu_dialog(message: types.Message) -> None:
 async def fallback_handler(message: types.Message) -> None:
     if not await check_access_message(message):
         return
-    await dialog_step(message, "Выберите действие из меню.", reply_markup=build_main_menu())
+    await send_main_menu(message, "Выберите действие из меню.")

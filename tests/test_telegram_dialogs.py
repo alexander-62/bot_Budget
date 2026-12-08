@@ -70,6 +70,7 @@ class TelegramDialogTests(unittest.IsolatedAsyncioTestCase):
         self.chat_messages = {}
         self.user_messages = set()
         self.alerts = []
+        self.reply_keyboards = []
         self.reject_deletion = set()
         self.reject_edit = set()
 
@@ -97,6 +98,8 @@ class TelegramDialogTests(unittest.IsolatedAsyncioTestCase):
 
     async def telegram_api(self, method, **kwargs):
         if isinstance(method, methods.SendMessage):
+            if isinstance(method.reply_markup, types.ReplyKeyboardMarkup):
+                self.reply_keyboards.append(method.reply_markup)
             markup = method.reply_markup if isinstance(method.reply_markup, types.InlineKeyboardMarkup) else None
             message = self.message(method.chat_id, method.text, is_bot=True, markup=markup)
             self.chat_messages[message.message_id] = message
@@ -274,6 +277,26 @@ class TelegramDialogTests(unittest.IsolatedAsyncioTestCase):
                 notice.write_text('{"chat_id": 101, "updated": true}', encoding='utf-8')
                 await app.notify_restart_complete(self.bot)
                 self.assertEqual(self.latest().text, 'Обновление установлено. Бот снова запущен. Версия: 1.8.4')
+
+    async def test_stale_buttons_reopen_main_keyboard_and_keep_current_step(self):
+        await self.text('/start')
+        start_keyboard = self.reply_keyboards[-1]
+        await self.text('🛒 Список Покупок')
+        current = self.latest()
+        for data, warning in (
+            ('exp:saved:edit:expired', 'Кнопки устарели. Начните заново.'),
+            ('sh:act:expired:add', 'Шаг устарел, начните заново'),
+        ):
+            with self.subTest(data=data):
+                keyboard_count = len(self.reply_keyboards)
+                await self.click(current, data=data)
+                self.assertEqual(self.alerts[-1], warning)
+                self.assertEqual(len(self.reply_keyboards), keyboard_count + 1)
+                self.assertEqual(self.reply_keyboards[-1].keyboard, start_keyboard.keyboard)
+                self.assertTrue(self.reply_keyboards[-1].is_persistent)
+                self.assertEqual(self.chat_messages[current.message_id], current)
+        await self.click(current, 'Добавить')
+        self.assertIn('Введите позицию', self.chat_messages[current.message_id].text)
 
     async def test_expired_dialog_is_removed_on_next_update(self):
         with patch.object(dialog_messages, 'monotonic', return_value=10):
